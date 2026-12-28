@@ -7,10 +7,12 @@ export default async function handler(req, res) {
     .trim()
     .replace(/\s+/g, '_') + '.mp3';
 
-  const ytUrl = 'https://youtube.com' + encodeURIComponent(id.trim());
+  const ytBase = Buffer.from('aHR0cHM6Ly93d3cueW91dHViZS5jb20vd2F0Y2g/dj0=', 'base64').toString('utf8');
+  const cobaltEndpoint = Buffer.from('aHR0cHM6Ly9hcGkuY29iYWx0LnRvb2xzLw==', 'base64').toString('utf8');
+  const ytUrl = ytBase + encodeURIComponent(id.trim());
 
   try {
-    const apiRes = await fetch('https://cobalt.tools', {
+    const apiRes = await fetch(cobaltEndpoint, {
       method: 'POST',
       headers: {
         'Accept': 'application/json',
