@@ -8,45 +8,37 @@ export default async function handler(req, res) {
     .trim()
     .replace(/\s+/g, '_') + '.mp3';
 
-  // Multiple free Piped instances backup ke saath (taaki ek down ho to doosra chale)
-  const instances = [
-    'aHR0cHM6Ly9waXBlZGFwaS5rYXZpbi5yb2Nrcy9zdHJlYW1zLw==',
-    'aHR0cHM6Ly9waXBlZGFwaS50b2t5by5rYXZpbi5yb2Nrcy9zdHJlYW1zLw==',
-    'aHR0cHM6Ly9hcGkucGlwZWQueXQvZ2V0c3RyZWFtcy8='
-  ];
-
-  let audioUrl = null;
-
-  for (const b64 of instances) {
-    try {
-      const apiBase = Buffer.from(b64, 'base64').toString('utf8');
-      const r = await fetch(apiBase + encodeURIComponent(cleanId), {
-        headers: { 'User-Agent': 'Mozilla/5.0' }
-      });
-      if (!r.ok) continue;
-      const data = await r.json();
-      if (data && data.audioStreams && data.audioStreams.length > 0) {
-        // Sabse best bitrate wala audio stream chunein
-        const sorted = data.audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-        audioUrl = sorted[0].url;
-        break;
-      }
-    } catch (e) {
-      continue;
-    }
-  }
-
-  if (!audioUrl) {
-    return res.status(502).send('Audio stream nahi mil paya, kripya thodi der baad try karein.');
-  }
-
   try {
-    const fileRes = await fetch(audioUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0' }
+    // Aapke original working yt-api button page se asli MP3 link nikalna
+    const btnBase = Buffer.from('aHR0cHM6Ly95dC1hcGkub3JnL2J1dHRvbi9tcDMv', 'base64').toString('utf8');
+    const pageRes = await fetch(btnBase + encodeURIComponent(cleanId), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': 'https://yt-api.org'
+      }
+    });
+
+    const html = await pageRes.text();
+
+    // Button ke HTML se direct download link (href) extract karna
+    const match = html.match(/href=["'](https?:\/\/[^"']+)["']/i);
+
+    if (!match || !match[1]) {
+      return res.status(502).send('Direct MP3 link extract nahi ho paya.');
+    }
+
+    const mp3DirectUrl = match[1].replace(/&amp;/g, '&');
+
+    // Ab us MP3 file ko fetch karke aapke EXACT TITLE ke saath download karwana
+    const fileRes = await fetch(mp3DirectUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': btnBase + encodeURIComponent(cleanId)
+      }
     });
 
     if (!fileRes.ok) {
-      return res.status(502).send('Stream fetch failed: ' + fileRes.status);
+      return res.status(502).send('MP3 Server Error: ' + fileRes.status);
     }
 
     res.setHeader('Content-Disposition', `attachment; filename="${cleanTitle}"`);
@@ -54,7 +46,8 @@ export default async function handler(req, res) {
 
     const arrayBuffer = await fileRes.arrayBuffer();
     return res.send(Buffer.from(arrayBuffer));
+
   } catch (err) {
-    return res.status(500).send('Download Error: ' + err.message);
+    return res.status(500).send('Server Error: ' + err.message);
   }
 }
