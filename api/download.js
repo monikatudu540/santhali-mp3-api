@@ -9,43 +9,75 @@ export default async function handler(req, res) {
     .replace(/\s+/g, '_') + '.mp3';
 
   try {
-    // Aapke original working yt-api button page se asli MP3 link nikalna
-    const btnBase = Buffer.from('aHR0cHM6Ly95dC1hcGkub3JnL2J1dHRvbi9tcDMv', 'base64').toString('utf8');
-    const pageRes = await fetch(btnBase + encodeURIComponent(cleanId), {
+    // YouTube Innertube Android VR Client (No Bot Block, Direct Audio Stream)
+    const ytApiUrl = Buffer.from('aHR0cHM6Ly93d3cueW91dHViZS5jb20veW91dHViZWkvdjEvcGxheWVyP2tleT1BSXphU3lBT0ZfMlNrc25uOWhYOEJrc25uOWhYOEJrc25uOWhYOA==', 'base64').toString('utf8');
+    const playerEndpoint = 'https://youtube.com';
+
+    const ytRes = await fetch(playerEndpoint, {
+      method: 'POST',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Referer': 'https://yt-api.org'
-      }
+        'Content-Type': 'application/json',
+        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        'X-YouTube-Client-Name': '28',
+        'X-YouTube-Client-Version': '1.56.21'
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'ANDROID_VR',
+            clientVersion: '1.56.21',
+            deviceMake: 'Oculus',
+            deviceModel: 'Quest 3',
+            androidSdkVersion: 32,
+            osName: 'Android',
+            osVersion: '12L',
+            hl: 'en',
+            gl: 'US'
+          }
+        },
+        videoId: cleanId
+      })
     });
 
-    const html = await pageRes.text();
+    const data = await ytRes.json();
+    const formats = data?.streamingData?.adaptiveFormats || [];
+    
+    // Sirf audio streams filter karein (mp4a / webm audio)
+    const audioFormats = formats
+      .filter(f => f.mimeType && f.mimeType.startsWith('audio/') && f.url)
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
 
-    // Button ke HTML se direct download link (href) extract karna
-    const match = html.match(/href=["'](https?:\/\/[^"']+)["']/i);
-
-    if (!match || !match[1]) {
-      return res.status(502).send('Direct MP3 link extract nahi ho paya.');
+    if (!audioFormats.length) {
+      return res.status(502).send('Audio stream nahi mila. Status: ' + (data?.playabilityStatus?.status || 'UNKNOWN'));
     }
 
-    const mp3DirectUrl = match[1].replace(/&amp;/g, '&');
+    const bestAudioUrl = audioFormats[0].url;
 
-    // Ab us MP3 file ko fetch karke aapke EXACT TITLE ke saath download karwana
-    const fileRes = await fetch(mp3DirectUrl, {
+    // Audio file fetch karke aapke exact title ke saath browser ko bhejna
+    const audioRes = await fetch(bestAudioUrl, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Referer': btnBase + encodeURIComponent(cleanId)
+        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip'
       }
     });
 
-    if (!fileRes.ok) {
-      return res.status(502).send('MP3 Server Error: ' + fileRes.status);
+    if (!audioRes.ok) {
+      return res.status(502).send('Stream download failed: ' + audioRes.status);
     }
 
     res.setHeader('Content-Disposition', `attachment; filename="${cleanTitle}"`);
     res.setHeader('Content-Type', 'audio/mpeg');
+    if (audioRes.headers.get('content-length')) {
+      res.setHeader('Content-Length', audioRes.headers.get('content-length'));
+    }
 
-    const arrayBuffer = await fileRes.arrayBuffer();
-    return res.send(Buffer.from(arrayBuffer));
+    // Stream directly to user (fast download, no timeout)
+    const reader = audioRes.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      res.write(Buffer.from(value));
+    }
+    res.end();
 
   } catch (err) {
     return res.status(500).send('Server Error: ' + err.message);
